@@ -700,6 +700,7 @@ string getMimeTypeForFile(string filename)
 		case "jpgv": return "video/jpeg";
 		case "jpm","jpgm": return "video/jpm";
 		case "mj2","mjp2": return "video/mj2";
+		case "ts": return "video/mp2t";
 		case "mp4","mp4v","mpg4": return "video/mp4";
 		case "mpeg","mpg","mpe","m1v","m2v": return "video/mpeg";
 		case "ogv": return "video/ogg";
