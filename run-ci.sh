@@ -15,7 +15,7 @@ grep -nrI --include='*.d' '\s$' . && (echo "Trailing whitespace found"; exit 1)
 dub build -b release $DUB_FLAGS
 
 # test for successful 32-bit build
-if [ "$DC" == "dmd" ]; then
+if [[ "$DC" == "dmd" && "$OS" == "windows-latest" ]]; then
 	dub build --arch=x86 $DUB_FLAGS
 fi
 

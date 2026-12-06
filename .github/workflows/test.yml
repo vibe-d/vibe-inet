@@ -17,18 +17,18 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest, windows-latest, macOS-14]
+                os: [ubuntu-latest, windows-latest, macOS-15]
                 dc: [dmd-latest, ldc-latest]
                 arch: [x86_64]
                 include:
                   - { os: windows-latest, dc: dmd-2.092.0, arch: x86_64 }
                   - { os: windows-latest, dc: dmd-2.092.0, arch: x86_mscoff }
                   - { os: windows-latest, dc: dmd-2.091.1, arch: x86_64 }
-                  - { os: ubuntu-latest, dc: ldc-1.23.0, arch: x86_64 }
+                  - { os: ubuntu-latest, dc: ldc-1.41.0, arch: x86_64 }
 
         runs-on: ${{ matrix.os }}
         steps:
-            - uses: actions/checkout@v3
+            - uses: actions/checkout@v4
 
             - name: Install D compiler
               uses: dlang-community/setup-dlang@v2
@@ -39,5 +39,6 @@ jobs:
               env:
                 DC: ${{matrix.dc}}
                 ARCH: ${{matrix.arch}}
+                OS: ${{matrix.os}}
               shell: bash
               run: ./run-ci.sh
