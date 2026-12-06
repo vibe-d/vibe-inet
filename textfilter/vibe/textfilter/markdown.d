@@ -800,7 +800,7 @@ private void writeMarkdownEscaped(R)(ref R dst, string ln, in LinkRef[string] li
 				string text;
 				if (auto em = parseEmphasis(ln, text)) {
 					put(dst, em == 1 ? "<em>" : em == 2 ? "<strong>" : "<strong><em>");
-					put(dst, text);
+					writeMarkdownEscaped(dst, text, linkrefs, settings);
 					put(dst, em == 1 ? "</em>" : em == 2 ? "</strong>": "</em></strong>");
 				} else {
 					put(dst, ln[0]);
@@ -1705,6 +1705,13 @@ private struct Link {
 		== "<p>their <a href=\"http://www.brew.sh\">install\ninstructions</a> and\n</p>\n");
 	assert (filterMarkdown("[![Build Status](https://travis-ci.org/rejectedsoftware/vibe.d.png)](https://travis-ci.org/rejectedsoftware/vibe.d)")
 		== "<p><a href=\"https://travis-ci.org/rejectedsoftware/vibe.d\"><img src=\"https://travis-ci.org/rejectedsoftware/vibe.d.png\" alt=\"Build Status\"></a>\n</p>\n");
+}
+
+@safe unittest { // relative link inside strong emphasis
+	auto settings = new MarkdownSettings;
+	settings.urlFilter = (url, isImage) => "/release/" ~ url;
+	assert(filterMarkdown("**[Run your first model](docs/getting-started.md)**", settings)
+		== "<p><strong><a href=\"/release/docs/getting-started.md\">Run your first model</a></strong>\n</p>\n");
 }
 
 @safe unittest { // check CTFE-ability
