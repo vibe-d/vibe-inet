@@ -23,6 +23,123 @@ import std.exception;
 import std.string;
 
 
+/*
+	Regression tests for a remotely triggerable out-of-bounds read in
+	"multipart/form-data" parsing
+	(parseMultipartFormPart -> parseValue / indexOfQuote).
+
+	Root cause:
+		parseValue indexed the first byte of the remaining Content-Disposition
+		text without checking the remainder for emptiness, and sliced the
+		parsed value as `str[0 .. pos]`, where `pos` is the result of
+		`indexOfQuote`. That function returned -1 when no unescaped closing
+		quote exists, but due to return type inference the -1 was stored in an
+		unsigned (size_t) value, i.e. it became `size_t.max`.
+
+	Impact:
+		The Content-Disposition header of every multipart part is fully
+		attacker controlled and is parsed by the HTTP server when handling
+		`multipart/form-data` POST bodies, i.e. remotely and before any
+		application-level authentication - a single crafted request suffices.
+		Under `-boundscheck=off` (release builds):
+		- `Content-Disposition: form-data; name=` at the end of the header
+		  line leaves an empty remainder, so `str[0]` performs an
+		  out-of-bounds heap read.
+		- `Content-Disposition: form-data; name="`, `name="unterminated`,
+		  `name="foo\"` and `name="a"; filename="unterminated` make
+		  `indexOfQuote` fail, so `str[0 .. size_t.max]` yields a ~2^64 byte
+		  slice that is handed to `std.array.replace`, which walks and copies
+		  adjacent heap memory until an unmapped page is hit. This is a
+		  remotely triggerable denial of service (SIGSEGV) and can leak
+		  adjacent heap memory into parsed field/file names.
+		With bounds checking enabled, the same requests abort with
+		ArrayIndexError/ArraySliceError instead of being cleanly rejected.
+
+		The related `boundary=` parsing in parseMultiPartForm was audited: a
+		missing or unterminated (`multipart/form-data; boundary=` /
+		`boundary="`) boundary only produces an empty boundary string, which
+		is rejected by the first-boundary check without any out-of-bounds
+		access.
+
+	Fix enforced by these tests:
+		- parseValue only inspects `str[0]` when the remaining text is
+		  non-empty, so an empty value safely yields an empty name/filename.
+		- indexOfQuote returns a signed type (-1 means "not found") and
+		  correctly skips escaped characters, so `\\"` (escaped backslash
+		  followed by a real quote) no longer hides a real closing quote.
+		- parseValue enforces a valid quote position (`enforce(pos >= 0)`),
+		  turning every malformed payload above into a clean Exception
+		  instead of a memory-safety violation.
+		- the closing quote is skipped (`str = str[pos + 1 .. $]`) instead of
+		  being left at the front of the remaining text.
+*/
+unittest {
+	import vibe.stream.memory;
+
+	auto makeStream(string disposition) {
+		return createMemoryStream(cast(ubyte[])(
+			"--AaB03x\r\n" ~
+			"Content-Disposition: " ~ disposition ~ "\r\n" ~
+			"\r\n" ~
+			"value\r\n" ~
+			"--AaB03x--\r\n").dup, false);
+	}
+
+	void parse(string disposition, string content_type = `multipart/form-data; boundary="AaB03x"`) {
+		FormFields fields;
+		FilePartFormFields files;
+		parseMultiPartForm(fields, files, content_type, makeStream(disposition), 4096);
+	}
+
+	import std.exception : assertThrown;
+
+	// Unterminated quoted strings must throw a plain Exception instead of
+	// producing a ~2^64 byte slice (OOB read / SIGSEGV under -boundscheck=off).
+	assertThrown!Exception(parse(`form-data; name="unterminated`));
+	assertThrown!Exception(parse(`form-data; name="`));
+	assertThrown!Exception(parse(`form-data; name="foo\"`)); // escaped quote, no real closing quote
+	assertThrown!Exception(parse(`form-data; name="a"; filename="unterminated`));
+
+	// Empty value after "name=" must not read `str[0]` out of bounds;
+	// the cleanest safe behavior is an empty field name.
+	{
+		FormFields fields;
+		FilePartFormFields files;
+		parseMultiPartForm(fields, files, `multipart/form-data; boundary="AaB03x"`, makeStream(`form-data; name=`), 4096);
+		assert("" in fields);
+		assert(fields[""] == "value");
+	}
+
+	// boundary= handling must stay memory safe for an empty and an
+	// unterminated quoted boundary (rejected via the first-boundary check).
+	assertThrown!Exception(parse(`form-data; name="a"`, `multipart/form-data; boundary=`));
+	assertThrown!Exception(parse(`form-data; name="a"`, `multipart/form-data; boundary="`));
+
+	// Valid forms must keep working, including an empty quoted name.
+	{
+		FormFields fields;
+		FilePartFormFields files;
+		parseMultiPartForm(fields, files, `multipart/form-data; boundary="AaB03x"`, makeStream(`form-data; name=""`), 4096);
+		assert("" in fields);
+		assert(fields[""] == "value");
+	}
+	{
+		FormFields fields;
+		FilePartFormFields files;
+		parseMultiPartForm(fields, files, `multipart/form-data; boundary="AaB03x"`, makeStream(`form-data; name="field1"`), 4096);
+		assert("field1" in fields);
+		assert(fields["field1"] == "value");
+	}
+	{
+		FormFields fields;
+		FilePartFormFields files;
+		parseMultiPartForm(fields, files, `multipart/form-data; boundary="AaB03x"`, makeStream(`form-data; name=unquoted`), 4096);
+		assert("unquoted" in fields);
+		assert(fields["unquoted"] == "value");
+	}
+}
+
+
 /**
 	Parses form data according 	to an HTTP Content-Type header.
 
