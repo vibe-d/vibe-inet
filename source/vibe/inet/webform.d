@@ -369,21 +369,29 @@ struct FilePart {
 private bool parseMultipartFormPart(InputStream)(InputStream stream, ref FormFields form, ref FilePartFormFields files, const(ubyte)[] boundary, size_t max_line_length)
 	if (isInputStream!InputStream)
 {
-	//find end of quoted string
-	auto indexOfQuote(string str) {
-		foreach (i, ch; str) {
-			if (ch == '"' && (i == 0 || str[i-1] != '\\')) return i;
+	//find end of quoted string;
+	//returns a signed index (-1 if no unescaped quote exists) so that the
+	//caller can detect "not found" instead of silently wrapping -1 to
+	//size_t.max, and skips escaped characters so that `\\"` (an escaped
+	//backslash followed by a real quote) correctly finds the closing quote
+	ptrdiff_t indexOfQuote(string str) {
+		ptrdiff_t i = 0;
+		while (i < str.length) {
+			if (str[i] == '"') return i;
+			if (str[i] == '\\') i++; //skip the escaped character ('\"', '\\', ...)
+			i++;
 		}
 		return -1;
 	}
 
 	auto parseValue(ref string str) {
 		string res;
-		if (str[0]=='"') {
+		if (str.length > 0 && str[0]=='"') {
 			str = str[1..$];
 			auto pos = indexOfQuote(str);
+			enforce(pos >= 0, "Invalid multipart Content-Disposition: unterminated quoted string.");
 			res = str[0..pos].replace(`\"`, `"`);
-			str = str[pos..$];
+			str = str[pos+1 .. $];
 		}
 		else {
 			auto pos = str.indexOf(';');
