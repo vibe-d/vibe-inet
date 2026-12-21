@@ -1738,7 +1738,7 @@ private struct Link {
 @safe unittest { // user-generated content
 	auto res = filterMarkdown("[foo](https://example.com)\n<https://example.com>", MarkdownFlags.userGeneratedContent);
 	assert (res == `<p><a href="https://example.com" rel="nofollow noopener">foo</a></p>` ~ "\n"
-		~ `<p><a href="https://example.com" rel="nofollow noopener">https://example.com</a></p>` ~ "\n", res);
+		~ `<p><a href="https://example.com" rel="nofollow noopener">https://example.com</a>` ~ "\n</p>\n", res);
 }
 
 /*@safe unittest { // code blocks and blockquotes
