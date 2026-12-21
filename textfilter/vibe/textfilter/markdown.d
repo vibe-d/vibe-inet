@@ -842,6 +842,8 @@ private void writeMarkdownEscaped(R)(ref R dst, string ln, in LinkRef[string] li
 					attributes ~= Attribute("href", filterLink(link.url, false));
 					if (link.title.length)
 						attributes ~= Attribute("title", link.title);
+					if (settings.flags & MarkdownFlags.userGeneratedContent)
+						attributes ~= Attribute("rel", "nofollow noopener");
 					dst.writeTag(attributes, "a");
 					writeMarkdownEscaped(dst, link.text, linkrefs, settings);
 					put(dst, "</a>");
@@ -1736,8 +1738,8 @@ private struct Link {
 }
 
 @safe unittest { // user-generated content
-	auto res = filterMarkdown("[foo](https://example.com)\n<https://example.com>", MarkdownFlags.userGeneratedContent);
-	assert (res == `<p><a href="https://example.com" rel="nofollow noopener">foo</a></p>` ~ "\n"
+	auto res = filterMarkdown("[foo](https://example.com)\n\n<https://example.com>", MarkdownFlags.userGeneratedContent);
+	assert (res == `<p><a href="https://example.com" rel="nofollow noopener">foo</a>`~ "\n" ~ `</p>` ~ "\n"
 		~ `<p><a href="https://example.com" rel="nofollow noopener">https://example.com</a>` ~ "\n</p>\n", res);
 }
 
