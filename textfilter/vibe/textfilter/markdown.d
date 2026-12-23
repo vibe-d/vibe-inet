@@ -189,6 +189,16 @@ enum MarkdownFlags {
 	*/
 	figures = 1<<7,
 
+	/**
+		Applies special treatments intended for user-generated content.
+		As of now, it flags links with `rel="nofollow noopener"`
+		to indicate that they are not endorsed by the webmaster.
+
+		See_Also:
+			$(LINK https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel#nofollow)
+	 */
+	userGeneratedContent = 1<<8,
+
 	/** Support only standard Markdown features
 
 		Note that the parser is not fully CommonMark compliant at the moment,
@@ -832,6 +842,8 @@ private void writeMarkdownEscaped(R)(ref R dst, string ln, in LinkRef[string] li
 					attributes ~= Attribute("href", filterLink(link.url, false));
 					if (link.title.length)
 						attributes ~= Attribute("title", link.title);
+					if (settings.flags & MarkdownFlags.userGeneratedContent)
+						attributes ~= Attribute("rel", "nofollow noopener");
 					dst.writeTag(attributes, "a");
 					writeMarkdownEscaped(dst, link.text, linkrefs, settings);
 					put(dst, "</a>");
@@ -871,6 +883,7 @@ private void writeMarkdownEscaped(R)(ref R dst, string ln, in LinkRef[string] li
 					put(dst, "<a href=\"");
 					if (is_email) filterHTMLAllEscape(dst, url);
 					else filterHTMLAttribEscape(dst, filterLink(url, false));
+					if (settings.flags & MarkdownFlags.userGeneratedContent) put(dst, `" rel="nofollow noopener`);
 					put(dst, "\">");
 					if (is_email) filterHTMLAllEscape(dst, url[7 .. $]);
 					else filterHTMLEscape(dst, url, HTMLEscapeFlags.escapeMinimal);
@@ -1722,6 +1735,12 @@ private struct Link {
 @safe unittest { // correct line breaks in restrictive mode
 	auto res = filterMarkdown("hello\nworld", MarkdownFlags.forumDefault);
 	assert (res == "<p>hello<br/>world\n</p>\n", res);
+}
+
+@safe unittest { // user-generated content
+	auto res = filterMarkdown("[foo](https://example.com)\n\n<https://example.com>", MarkdownFlags.userGeneratedContent);
+	assert (res == `<p><a href="https://example.com" rel="nofollow noopener">foo</a>`~ "\n" ~ `</p>` ~ "\n"
+		~ `<p><a href="https://example.com" rel="nofollow noopener">https://example.com</a>` ~ "\n</p>\n", res);
 }
 
 /*@safe unittest { // code blocks and blockquotes
