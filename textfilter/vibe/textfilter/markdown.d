@@ -568,7 +568,8 @@ pure @safe {
 					}
 					break;
 				case LineType.codeBlockDelimiter:
-					b.language = getCodeBlockLanguage(lines.front.text);
+					const fence = countLeadingBackticks(ln.unindented.stripLeft);
+					b.language = getCodeBlockLanguage(ln.unindented);
 					lines.popFront(); // TODO: get language from line
 					b.type = BlockType.code;
 					while (!lines.empty) {
@@ -576,12 +577,10 @@ pure @safe {
 							break;
 						if (lines.front.indent[0 .. base_indent.length] != base_indent)
 							break;
-						if (lines.front.type == LineType.codeBlockDelimiter) {
-							lines.popFront();
-							break;
-						}
-						b.text ~= lines.front.unindent(base_indent.length);
+						auto text = lines.front.unindent(base_indent.length);
 						lines.popFront();
+						if (isCodeBlockEnd(text, fence)) break;
+						b.text ~= text;
 					}
 					break;
 			}
@@ -829,8 +828,11 @@ private void writeMarkdownEscaped(R)(ref R dst, string ln, in LinkRef[string] li
 					} else filterHTMLEscape(dst, code, HTMLEscapeFlags.escapeMinimal);
 					put(dst, "</code>");
 				} else {
-					put(dst, ln[0]);
-					ln = ln[1 .. $];
+					// output the whole sequence, so that no shorter part of it
+					// gets matched
+					const cnt = countLeadingBackticks(ln);
+					put(dst, ln[0 .. cnt]);
+					ln = ln[cnt .. $];
 				}
 				break;
 			case '[':
@@ -1118,17 +1120,54 @@ pure @safe {
 	return bi.isHtmlBlock && !bi.open;
 }
 
+private size_t countLeadingBackticks(string str)
+pure @safe nothrow {
+	size_t cnt = 0;
+	while (cnt < str.length && str[cnt] == '`') cnt++;
+	return cnt;
+}
+
+// No backticks may follow the initial sequence, otherwise this is inline code
 private bool isCodeBlockDelimiter(string ln)
 pure @safe {
-	return ln.stripLeft.startsWith("```");
+	ln = ln.stripLeft();
+	const cnt = countLeadingBackticks(ln);
+	return cnt >= 3 && !ln[cnt .. $].canFind('`');
+}
+
+// The closing sequence must be at least as long as the opening one and must not
+// be followed by anything but white space
+private bool isCodeBlockEnd(string ln, size_t opening_count)
+pure @safe {
+	ln = ln.stripLeft();
+	const cnt = countLeadingBackticks(ln);
+	return cnt >= opening_count && isLineBlank(ln[cnt .. $]);
 }
 
 private string getCodeBlockLanguage(string ln)
 pure  @safe {
 	ln = ln.strip();
-	if (ln.startsWith("```"))
-		ln = ln[3 .. $].stripLeft();
-	return ln;
+	return ln[countLeadingBackticks(ln) .. $].stripLeft();
+}
+
+unittest {
+	assert(isCodeBlockDelimiter("```"));
+	assert(isCodeBlockDelimiter("  ``` d "));
+	assert(isCodeBlockDelimiter("`````d"));
+	assert(!isCodeBlockDelimiter("``d"));
+	assert(!isCodeBlockDelimiter("```foo```"));
+	assert(!isCodeBlockDelimiter("``` `"));
+
+	assert(isCodeBlockEnd("```", 3));
+	assert(isCodeBlockEnd("  ````\t ", 3));
+	assert(!isCodeBlockEnd("```", 4));
+	assert(!isCodeBlockEnd("```d", 3));
+	assert(!isCodeBlockEnd("```foo```", 3));
+	assert(!isCodeBlockEnd("", 3));
+
+	assert(getCodeBlockLanguage("```") == "");
+	assert(getCodeBlockLanguage(" ``` d ") == "d");
+	assert(getCodeBlockLanguage("````d") == "d");
 }
 
 private string getHtmlTagName(string ln)
@@ -1175,29 +1214,23 @@ pure @safe {
 
 private bool parseInlineCode(ref string str, ref string code)
 pure @safe {
-	string pstr = str;
-	if (pstr.length < 3) return false;
-	string ctag;
-	if (pstr.startsWith("``")) ctag = "``";
-	else if (pstr.startsWith("`")) ctag = "`";
-	else return false;
-	pstr = pstr[ctag.length .. $];
+	const ccnt = countLeadingBackticks(str);
+	if (ccnt == 0) return false;
+	string pstr = str[ccnt .. $];
 
-	auto cidx = () @trusted { return pstr.indexOf(ctag); }();
-	if (cidx < 1) return false;
-
-	while (pstr[cidx + ctag.length .. $].startsWith("`")) {
-		cidx += ctag.length;
-		if (cidx >= pstr.length) return false;
-		while (cidx < pstr.length && pstr[cidx] == '`')
-			cidx++;
-		auto idx = pstr[cidx .. $].indexOf(ctag);
+	// find the next backtick sequence that has exactly the same length
+	size_t cidx = 0;
+	while (true) {
+		auto idx = pstr[cidx .. $].indexOf('`');
 		if (idx < 0) return false;
 		cidx += idx;
+		const cnt = countLeadingBackticks(pstr[cidx .. $]);
+		if (cnt == ccnt) break;
+		cidx += cnt;
 	}
 
 	code = pstr[0 .. cidx];
-	str = pstr[cidx+ctag.length .. $];
+	str = pstr[cidx+ccnt .. $];
 
 	// strip single surrounding space characters
 	if (code.length >= 2 && code[0] == ' ' && code[1] != ' ') code = code[1 .. $];
@@ -1228,6 +1261,9 @@ unittest {
 	test("``  ``", "  ");
 	test("`` ` ``", "`");
 	test("`` ```JS ``", "```JS");
+	test("```foo```", "foo");
+	test("``` `` ```", "``");
+	test("````foo```bar````", "foo```bar");
 
 	testFail("`foo``");
 	testFail("``");
@@ -1235,6 +1271,7 @@ unittest {
 	testFail("````");
 	testFail("``foo`");
 	testFail("``foo```");
+	testFail("```foo``");
 }
 
 private bool parseLink(ref string str, ref Link dst, scope const(LinkRef[string]) linkrefs, scope Attribute[]* attributes)
@@ -1792,6 +1829,31 @@ private struct Link {
 @safe unittest {
 	assert (filterMarkdown("> ```\r\n> test\r\n> ```", MarkdownFlags.forumDefault) ==
 		"<blockquote><pre class=\"prettyprint\"><code>test\n</code></pre>\n</blockquote>\n");
+}
+
+@safe unittest { // vibe-d/vibe.d#2366 - strict code fence detection
+	// backticks after the initial sequence: inline code instead of a fence
+	assert (filterMarkdown("foo\n```bar```\n\nbaz\n```bam```", MarkdownFlags.backtickCodeBlocks) ==
+		"<p>foo\n<code class=\"prettyprint\">bar</code>\n</p>\n"
+		~ "<p>baz\n<code class=\"prettyprint\">bam</code>\n</p>\n");
+	// only white space may follow the closing sequence
+	assert (filterMarkdown("```\nfoo\n```d\n```bar```\n> ```\n``` \t\nbaz", MarkdownFlags.backtickCodeBlocks) ==
+		"<pre class=\"prettyprint\"><code>foo\n```d\n```bar```\n&gt; ```\n</code></pre>\n<p>baz\n</p>\n");
+	// the closing sequence is at least as long as the opening one
+	assert (filterMarkdown("````\n```\nfoo\n```\n`````\nbar", MarkdownFlags.backtickCodeBlocks) ==
+		"<pre class=\"prettyprint\"><code>```\nfoo\n```\n</code></pre>\n<p>bar\n</p>\n");
+	// an unmatched backtick sequence is not split up
+	assert (filterMarkdown("```foo`` `bar`") ==
+		"<p>```foo`` <code class=\"prettyprint\">bar</code>\n</p>\n");
+}
+
+@safe unittest { // code block language
+	string[] languages;
+	auto settings = new MarkdownSettings;
+	settings.flags = MarkdownFlags.backtickCodeBlocks;
+	settings.codeFilter = (scope text, language, scope sink) { languages ~= language; };
+	filterMarkdown("```d\nfoo\n```\n````d\nfoo\n````\n> ```d\n> foo\n> ```", settings);
+	assert (languages == ["d", "d", "d"]);
 }
 
 @safe unittest { // issue #1845 - malicious URI targets
